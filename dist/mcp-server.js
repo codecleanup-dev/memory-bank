@@ -25401,11 +25401,11 @@ function rotateIfLarge(logPath) {
 }
 function appendPrivate(logPath, line) {
   const { O_WRONLY, O_APPEND, O_CREAT, O_NOFOLLOW } = fs6.constants;
-  const fd = fs6.openSync(logPath, O_WRONLY | O_APPEND | O_CREAT | (O_NOFOLLOW ?? 0), 384);
+  const fd = fs6.openSync(logPath, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW, 384);
   try {
     const st = fs6.fstatSync(fd);
     if (!st.isFile() || st.nlink !== 1) throw new Error("inject miss log is not a plain file");
-    if (process.platform !== "win32" && (st.mode & 63) !== 0) fs6.fchmodSync(fd, 384);
+    if ((st.mode & 63) !== 0) fs6.fchmodSync(fd, 384);
     fs6.writeSync(fd, line + "\n");
   } finally {
     fs6.closeSync(fd);
@@ -25451,8 +25451,11 @@ function screenMissQuery(prompt) {
   }
   return { query: collapsed.slice(0, MISS_QUERY_CHARS) };
 }
+function missCaptureSupported(constants = fs6.constants) {
+  return typeof constants.O_NOFOLLOW === "number";
+}
 function appendInjectMiss(prompt, meta, env2 = process.env) {
-  if (env2.MEMORY_BANK_INJECT_MISS_CAPTURE === "0") return;
+  if (env2.MEMORY_BANK_INJECT_MISS_CAPTURE === "0" || !missCaptureSupported()) return;
   try {
     const entry = {
       ts: (/* @__PURE__ */ new Date()).toISOString(),

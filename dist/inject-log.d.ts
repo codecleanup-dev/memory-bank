@@ -68,5 +68,13 @@ export declare function screenMissQuery(prompt: string): {
     redacted: true;
     query_sha256: string;
 };
+/**
+ * The capture needs O_NOFOLLOW to refuse a symlinked log without a
+ * check-then-open race. Windows has no O_NOFOLLOW, so the capture stays off
+ * there (fail closed) rather than follow a link with query text.
+ */
+export declare function missCaptureSupported(constants?: {
+    O_NOFOLLOW?: number;
+}): boolean;
 /** Append one no-match capture line (file mode 0600). Never throws. */
 export declare function appendInjectMiss(prompt: string, meta: Omit<InjectMissEntry, 'ts' | 'prompt_len' | 'query' | 'redacted' | 'query_sha256'>, env?: NodeJS.ProcessEnv): void;

@@ -72,11 +72,11 @@ function rotateIfLarge(logPath: string): void {
  */
 function appendPrivate(logPath: string, line: string): void {
   const { O_WRONLY, O_APPEND, O_CREAT, O_NOFOLLOW } = fs.constants;
-  const fd = fs.openSync(logPath, O_WRONLY | O_APPEND | O_CREAT | (O_NOFOLLOW ?? 0), 0o600);
+  const fd = fs.openSync(logPath, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW, 0o600);
   try {
     const st = fs.fstatSync(fd);
     if (!st.isFile() || st.nlink !== 1) throw new Error('inject miss log is not a plain file');
-    if (process.platform !== 'win32' && (st.mode & 0o077) !== 0) fs.fchmodSync(fd, 0o600);
+    if ((st.mode & 0o077) !== 0) fs.fchmodSync(fd, 0o600);
     fs.writeSync(fd, line + '\n');
   } finally {
     fs.closeSync(fd);
@@ -163,13 +163,22 @@ export function screenMissQuery(prompt: string): { query: string } | { redacted:
   return { query: collapsed.slice(0, MISS_QUERY_CHARS) };
 }
 
+/**
+ * The capture needs O_NOFOLLOW to refuse a symlinked log without a
+ * check-then-open race. Windows has no O_NOFOLLOW, so the capture stays off
+ * there (fail closed) rather than follow a link with query text.
+ */
+export function missCaptureSupported(constants: { O_NOFOLLOW?: number } = fs.constants): boolean {
+  return typeof constants.O_NOFOLLOW === 'number';
+}
+
 /** Append one no-match capture line (file mode 0600). Never throws. */
 export function appendInjectMiss(
   prompt: string,
   meta: Omit<InjectMissEntry, 'ts' | 'prompt_len' | 'query' | 'redacted' | 'query_sha256'>,
   env: NodeJS.ProcessEnv = process.env,
 ): void {
-  if (env.MEMORY_BANK_INJECT_MISS_CAPTURE === '0') return;
+  if (env.MEMORY_BANK_INJECT_MISS_CAPTURE === '0' || !missCaptureSupported()) return;
   try {
     const entry: InjectMissEntry = {
       ts: new Date().toISOString(),

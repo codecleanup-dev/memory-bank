@@ -139,6 +139,13 @@ describe('inject miss capture', () => {
       expect(fs.readFileSync(other, 'utf8')).toBe('original\n');
     });
 
+    it('is supported only where O_NOFOLLOW exists (Windows stays off)', async () => {
+      const { missCaptureSupported } = await import('../src/inject-log.js');
+      expect(missCaptureSupported({})).toBe(false);
+      expect(missCaptureSupported({ O_NOFOLLOW: 0x100 })).toBe(true);
+      expect(missCaptureSupported()).toBe(process.platform !== 'win32');
+    });
+
     it('MEMORY_BANK_INJECT_MISS_CAPTURE=0 turns the capture off', async () => {
       const { appendInjectMiss, getInjectMissLogPath } = await import('../src/inject-log.js');
       appendInjectMiss('a prompt that is long enough', { candidates: 0, top_margin: null }, { MEMORY_BANK_INJECT_MISS_CAPTURE: '0' });

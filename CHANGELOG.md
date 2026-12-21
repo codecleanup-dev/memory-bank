@@ -14,13 +14,14 @@ no-match 408/11,543 을 셌지만 결과 0·저점수 질의를 들여다볼 수
   `query_sha256` 만 남긴다. 64자를 겹쳐 검사하므로 저장 구간 안에서 시작한 토큰은 뒷부분이 잘려도 걸린다. 회전 규칙은
   기존 로그와 같다(5MB 에서 `.old`). 파일은 `O_NOFOLLOW` 로 열어 심볼릭 링크를 거부하고, 연 파일이 링크 1개짜리 일반
   파일인지 fstat 으로 확인한다. 이미 있던 파일의 권한이 0600 보다 넓으면 쓰기 전에 0600 으로 좁힌다. 이 조건이 깨지면 아무것도
-  쓰지 않는다. `MEMORY_BANK_INJECT_MISS_CAPTURE=0` 이면 캡처를 끈다.
+  쓰지 않는다. `O_NOFOLLOW` 가 없는 Windows 에서는 캡처를 끈다(검사 후 열기의 경쟁 조건으로 링크를 따라가느니 남기지
+  않는다). `MEMORY_BANK_INJECT_MISS_CAPTURE=0` 이면 캡처를 끈다.
 - **`src/inject-core.ts`**: no-match 분기가 기존 상태 로그 뒤에 `appendInjectMiss` 를 부른다. 주입·dedup·skipped·error
   경로는 바뀌지 않는다. daemon 과 cold fallback 이 같은 함수를 지나므로 Claude·Codex 두 경로가 모두 남는다.
 
 ### Tests
-- **`test/inject-miss.test.ts`**(20건): 검사 패턴별 가림, 저장 구간 경계에 걸친 토큰, 검사 창 밖 토큰, 별도 파일과 0600 권한,
-  미리 만들어진 0644 파일·심볼릭 링크·하드 링크,
+- **`test/inject-miss.test.ts`**(21건): 검사 패턴별 가림, 저장 구간 경계에 걸친 토큰, 검사 창 밖 토큰, 별도 파일과 0600 권한,
+  미리 만들어진 0644 파일·심볼릭 링크·하드 링크, `O_NOFOLLOW` 유무 판정,
   끄기 스위치, 쓰기 실패 시 예외 없음, `top_margin` 계산, 그리고 임베딩·검색을 mock 한 `computeInjectContextDeferred` 의
   no-match·후보 0·주입·짧은 질의 네 경로를 본다. inject-core 변경을 되돌리면 분기 테스트 2건과 `topMargin` 2건이 실패한다.
   권한 처리를 `appendFileSync` 의 `mode` 로 되돌리면 0644·심볼릭 링크·하드 링크 3건이 실패한다(push 게이트 리뷰 HIGH 반영).
