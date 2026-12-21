@@ -6915,13 +6915,13 @@ var uuid4;
 var init_uuid = __esm({
   "../../../node_modules/@anthropic-ai/sdk/internal/utils/uuid.mjs"() {
     uuid4 = function() {
-      const { crypto } = globalThis;
-      if (crypto?.randomUUID) {
-        uuid4 = crypto.randomUUID.bind(crypto);
-        return crypto.randomUUID();
+      const { crypto: crypto2 } = globalThis;
+      if (crypto2?.randomUUID) {
+        uuid4 = crypto2.randomUUID.bind(crypto2);
+        return crypto2.randomUUID();
       }
       const u8 = new Uint8Array(1);
-      const randomByte = crypto ? () => crypto.getRandomValues(u8)[0] : () => Math.random() * 255 & 255;
+      const randomByte = crypto2 ? () => crypto2.getRandomValues(u8)[0] : () => Math.random() * 255 & 255;
       return "10000000-1000-4000-8000-100000000000".replace(/[018]/g, (c) => (+c ^ randomByte() & 15 >> +c / 4).toString(16));
     };
   }
@@ -25376,28 +25376,78 @@ function formatRepeatContext(matches) {
 }
 
 // src/inject-log.ts
+import crypto from "crypto";
 import fs6 from "fs";
 import path4 from "path";
 var MAX_LOG_BYTES = 5 * 1024 * 1024;
-function getInjectLogPath() {
+function logFilePath(name) {
   const dir = path4.join(getIndexDir(), "logs");
   if (!fs6.existsSync(dir)) {
     fs6.mkdirSync(dir, { recursive: true });
   }
-  return path4.join(dir, "inject-context.jsonl");
+  return path4.join(dir, name);
+}
+function getInjectLogPath() {
+  return logFilePath("inject-context.jsonl");
+}
+function appendRotating(logPath, line, mode) {
+  try {
+    const stat = fs6.statSync(logPath);
+    if (stat.size > MAX_LOG_BYTES) {
+      fs6.renameSync(logPath, `${logPath}.old`);
+    }
+  } catch {
+  }
+  fs6.appendFileSync(logPath, line + "\n", mode === void 0 ? void 0 : { mode });
 }
 function appendInjectLog(entry) {
   try {
-    const logPath = getInjectLogPath();
-    try {
-      const stat = fs6.statSync(logPath);
-      if (stat.size > MAX_LOG_BYTES) {
-        fs6.renameSync(logPath, `${logPath}.old`);
-      }
-    } catch {
-    }
-    const line = JSON.stringify({ ts: (/* @__PURE__ */ new Date()).toISOString(), ...entry });
-    fs6.appendFileSync(logPath, line + "\n");
+    appendRotating(getInjectLogPath(), JSON.stringify({ ts: (/* @__PURE__ */ new Date()).toISOString(), ...entry }));
+  } catch {
+  }
+}
+var MISS_QUERY_CHARS = 200;
+var MISS_SCAN_OVERLAP = 64;
+var MISS_SCAN_PATTERNS = [
+  /-----BEGIN (?:RSA |EC |OPENSSH |PGP |DSA )?PRIVATE KEY-----/,
+  /\bgh[posru]_[A-Za-z0-9]{30,}\b/,
+  /\bgithub_pat_[A-Za-z0-9_]{40,}\b/,
+  /\bnpm_[A-Za-z0-9]{36}\b/,
+  /\bsk-[A-Za-z0-9_-]{20,}\b/,
+  /\bAKIA[0-9A-Z]{16}\b/,
+  /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/,
+  /\bAIza[0-9A-Za-z_-]{35}\b/,
+  /(?:[A-Za-z0-9]+[_-])*(?:password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|master[_-]?key|private[_-]?key)(?:[_-][A-Za-z0-9]+)*["'`]?\s*[:=]\s*(?:["'`][^"'`\s]{12,}["'`]|[^\s"'`]{12,})/i,
+  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\./,
+  // JWT
+  /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/,
+  // email
+  /\b01[016789][-. ]?\d{3,4}[-. ]?\d{4}\b/,
+  // KR mobile number
+  /\b\d{6}-?[1-4]\d{6}\b/
+  // KR resident registration number
+];
+function getInjectMissLogPath() {
+  return logFilePath("inject-misses.jsonl");
+}
+function screenMissQuery(prompt) {
+  const collapsed = prompt.replace(/\s+/g, " ").trim();
+  const scanned = collapsed.slice(0, MISS_QUERY_CHARS + MISS_SCAN_OVERLAP);
+  if (MISS_SCAN_PATTERNS.some((re2) => re2.test(scanned))) {
+    return { redacted: true, query_sha256: crypto.createHash("sha256").update(prompt).digest("hex") };
+  }
+  return { query: collapsed.slice(0, MISS_QUERY_CHARS) };
+}
+function appendInjectMiss(prompt, meta, env2 = process.env) {
+  if (env2.MEMORY_BANK_INJECT_MISS_CAPTURE === "0") return;
+  try {
+    const entry = {
+      ts: (/* @__PURE__ */ new Date()).toISOString(),
+      ...meta,
+      prompt_len: prompt.length,
+      ...screenMissQuery(prompt)
+    };
+    appendRotating(getInjectMissLogPath(), JSON.stringify(entry), 384);
   } catch {
   }
 }
@@ -25482,6 +25532,11 @@ var MAX_CONTEXT_FACTS = 8;
 var FACT_CHAR_CAP = 160;
 var BLOCK_CHAR_BUDGET = 1e3;
 var REPEAT_ELAPSED_BUDGET_MS = 700;
+function topMargin(candidates, baseline) {
+  if (candidates.length === 0) return null;
+  const best = Math.max(...candidates.map((c) => l2DistanceToSimilarity(c.distance)));
+  return Math.round((best - baseline) * 1e3) / 1e3;
+}
 function truncateFact(text) {
   const t = text.replace(/\s+/g, " ").trim();
   return t.length > FACT_CHAR_CAP ? t.slice(0, FACT_CHAR_CAP - 1) + "\u2026" : t;
@@ -25525,6 +25580,12 @@ async function computeInjectContextDeferred(userPrompt, project, via, sessionId)
           duration_ms: Date.now() - t0,
           via,
           ...heritageLog
+        });
+        appendInjectMiss(userPrompt, {
+          project,
+          via,
+          candidates: candidates.length,
+          top_margin: topMargin(candidates, baseline)
         });
         return { block: "", commitLedger: NOOP_COMMIT };
       }

@@ -4,7 +4,7 @@ import { searchSimilarFacts } from './fact-db.js';
 import { generateEmbedding, initEmbeddings, queryBaseline } from './embeddings.js';
 import { getRelatedFacts } from './ontology-db.js';
 import { detectRepeat, formatRepeatContext } from './repeat-detector.js';
-import { appendInjectLog } from './inject-log.js';
+import { appendInjectLog, appendInjectMiss } from './inject-log.js';
 import { loadLedger, appendLedger } from './inject-ledger.js';
 import { heritageCutoff, isHeritageFact } from './heritage.js';
 
@@ -26,6 +26,13 @@ const BLOCK_CHAR_BUDGET = 1000;
 // 선점할 수 없다(Promise.race 는 무효 — Codex 리뷰 지적). 대신 시작 "전" 경과
 // 예산을 확인해, 파이프라인이 이미 이만큼 썼으면 반복감지를 통째로 생략한다.
 const REPEAT_ELAPSED_BUDGET_MS = 700;
+
+/** Best candidate similarity minus the query baseline (3dp); null when no candidate came back. */
+export function topMargin(candidates: Array<{ distance: number }>, baseline: number): number | null {
+  if (candidates.length === 0) return null;
+  const best = Math.max(...candidates.map((c) => l2DistanceToSimilarity(c.distance)));
+  return Math.round((best - baseline) * 1000) / 1000;
+}
 
 function truncateFact(text: string): string {
   const t = text.replace(/\s+/g, ' ').trim();
@@ -125,6 +132,11 @@ export async function computeInjectContextDeferred(
           status: 'no-match', project, prompt_len: userPrompt.length,
           candidates: candidates.length, injected: 0, duration_ms: Date.now() - t0, via,
           ...heritageLog,
+        });
+        // W22-D1: 어떤 질의가 빗나갔는지 별도 파일에 남긴다 (검사 통과분만 원문, 정의는 inject-log.ts)
+        appendInjectMiss(userPrompt, {
+          project, via, candidates: candidates.length,
+          top_margin: topMargin(candidates, baseline),
         });
         return { block: '', commitLedger: NOOP_COMMIT };
       }
