@@ -139,6 +139,17 @@ describe('inject miss capture', () => {
       expect(fs.readFileSync(other, 'utf8')).toBe('original\n');
     });
 
+    it.skipIf(process.platform === 'win32')('returns at once when the log path is a FIFO with no reader', async () => {
+      const { execFileSync } = await import('child_process');
+      const { appendInjectMiss, getInjectMissLogPath } = await import('../src/inject-log.js');
+      const p = getInjectMissLogPath();
+      execFileSync('mkfifo', [p]);
+      const t0 = Date.now();
+      expect(() => appendInjectMiss('a prompt that is long enough', { candidates: 0, top_margin: null })).not.toThrow();
+      expect(Date.now() - t0).toBeLessThan(1000);
+      expect(fs.lstatSync(p).isFIFO()).toBe(true);
+    });
+
     it('is supported only where O_NOFOLLOW exists (Windows stays off)', async () => {
       const { missCaptureSupported } = await import('../src/inject-log.js');
       expect(missCaptureSupported({})).toBe(false);

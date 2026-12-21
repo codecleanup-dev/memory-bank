@@ -25400,8 +25400,8 @@ function rotateIfLarge(logPath) {
   }
 }
 function appendPrivate(logPath, line) {
-  const { O_WRONLY, O_APPEND, O_CREAT, O_NOFOLLOW } = fs6.constants;
-  const fd = fs6.openSync(logPath, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW, 384);
+  const { O_WRONLY, O_APPEND, O_CREAT, O_NOFOLLOW, O_NONBLOCK } = fs6.constants;
+  const fd = fs6.openSync(logPath, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_NONBLOCK, 384);
   try {
     const st = fs6.fstatSync(fd);
     if (!st.isFile() || st.nlink !== 1) throw new Error("inject miss log is not a plain file");

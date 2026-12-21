@@ -37,8 +37,10 @@ function rotateIfLarge(logPath) {
 }
 /**
  * Append one line to a file that must stay owner-only. The open refuses a
- * symlink (O_NOFOLLOW), the opened file must be a regular file with one link,
- * and a looser mode on a file that already existed is narrowed to 0600 before
+ * symlink (O_NOFOLLOW) and never waits (O_NONBLOCK: a FIFO with no reader
+ * fails with ENXIO instead of hanging the prompt path; regular files ignore
+ * the flag). The opened file must be a regular file with one link, and a
+ * looser mode on a file that already existed is narrowed to 0600 before
  * writing. Anything else throws, so the caller writes nothing.
  *
  * Threat model: the checks stop a name planted BEFORE the open from pointing
@@ -50,8 +52,8 @@ function rotateIfLarge(logPath) {
  * write would protect nothing.
  */
 function appendPrivate(logPath, line) {
-    const { O_WRONLY, O_APPEND, O_CREAT, O_NOFOLLOW } = fs.constants;
-    const fd = fs.openSync(logPath, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW, 0o600);
+    const { O_WRONLY, O_APPEND, O_CREAT, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
+    const fd = fs.openSync(logPath, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_NONBLOCK, 0o600);
     try {
         const st = fs.fstatSync(fd);
         if (!st.isFile() || st.nlink !== 1)
