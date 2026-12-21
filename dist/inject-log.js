@@ -40,6 +40,14 @@ function rotateIfLarge(logPath) {
  * symlink (O_NOFOLLOW), the opened file must be a regular file with one link,
  * and a looser mode on a file that already existed is narrowed to 0600 before
  * writing. Anything else throws, so the caller writes nothing.
+ *
+ * Threat model: the checks stop a name planted BEFORE the open from pointing
+ * the append at some other file (a symlink, or a hard link to e.g. a shell rc
+ * file). A link made AFTER the open cannot redirect anything: the write goes
+ * through this fd to the inode just checked, and a new hard link is only one
+ * more name for that same 0600 inode. A process able to make that link runs as
+ * the same user and can already read the file, so re-checking nlink after the
+ * write would protect nothing.
  */
 function appendPrivate(logPath, line) {
     const { O_WRONLY, O_APPEND, O_CREAT, O_NOFOLLOW } = fs.constants;
