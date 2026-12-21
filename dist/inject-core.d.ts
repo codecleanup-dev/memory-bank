@@ -1,3 +1,7 @@
+/** Best candidate similarity minus the query baseline (3dp); null when no candidate came back. */
+export declare function topMargin(candidates: Array<{
+    distance: number;
+}>, baseline: number): number | null;
 /**
  * E2: surprise as an injection-ranking signal, OFF by default (0) — telemetry
  * ships first, the weight is raised only after the spec's measurement gates
