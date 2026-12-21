@@ -25390,7 +25390,7 @@ function logFilePath(name) {
 function getInjectLogPath() {
   return logFilePath("inject-context.jsonl");
 }
-function appendRotating(logPath, line, mode) {
+function rotateIfLarge(logPath) {
   try {
     const stat = fs6.statSync(logPath);
     if (stat.size > MAX_LOG_BYTES) {
@@ -25398,11 +25398,24 @@ function appendRotating(logPath, line, mode) {
     }
   } catch {
   }
-  fs6.appendFileSync(logPath, line + "\n", mode === void 0 ? void 0 : { mode });
+}
+function appendPrivate(logPath, line) {
+  const { O_WRONLY, O_APPEND, O_CREAT, O_NOFOLLOW } = fs6.constants;
+  const fd = fs6.openSync(logPath, O_WRONLY | O_APPEND | O_CREAT | (O_NOFOLLOW ?? 0), 384);
+  try {
+    const st = fs6.fstatSync(fd);
+    if (!st.isFile() || st.nlink !== 1) throw new Error("inject miss log is not a plain file");
+    if (process.platform !== "win32" && (st.mode & 63) !== 0) fs6.fchmodSync(fd, 384);
+    fs6.writeSync(fd, line + "\n");
+  } finally {
+    fs6.closeSync(fd);
+  }
 }
 function appendInjectLog(entry) {
   try {
-    appendRotating(getInjectLogPath(), JSON.stringify({ ts: (/* @__PURE__ */ new Date()).toISOString(), ...entry }));
+    const logPath = getInjectLogPath();
+    rotateIfLarge(logPath);
+    fs6.appendFileSync(logPath, JSON.stringify({ ts: (/* @__PURE__ */ new Date()).toISOString(), ...entry }) + "\n");
   } catch {
   }
 }
@@ -25447,7 +25460,9 @@ function appendInjectMiss(prompt, meta, env2 = process.env) {
       prompt_len: prompt.length,
       ...screenMissQuery(prompt)
     };
-    appendRotating(getInjectMissLogPath(), JSON.stringify(entry), 384);
+    const logPath = getInjectMissLogPath();
+    rotateIfLarge(logPath);
+    appendPrivate(logPath, JSON.stringify(entry));
   } catch {
   }
 }

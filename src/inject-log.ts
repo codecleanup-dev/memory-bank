@@ -52,8 +52,8 @@ export function getInjectLogPath(): string {
   return logFilePath('inject-context.jsonl');
 }
 
-/** Rotate to `.old` (replacing any previous rotation) past 5MB, then append one line. */
-function appendRotating(logPath: string, line: string, mode?: number): void {
+/** Rotate to `.old` (replacing any previous rotation) once the log passes 5MB. */
+function rotateIfLarge(logPath: string): void {
   try {
     const stat = fs.statSync(logPath);
     if (stat.size > MAX_LOG_BYTES) {
@@ -62,7 +62,25 @@ function appendRotating(logPath: string, line: string, mode?: number): void {
   } catch {
     // No existing log — nothing to rotate.
   }
-  fs.appendFileSync(logPath, line + '\n', mode === undefined ? undefined : { mode });
+}
+
+/**
+ * Append one line to a file that must stay owner-only. The open refuses a
+ * symlink (O_NOFOLLOW), the opened file must be a regular file with one link,
+ * and a looser mode on a file that already existed is narrowed to 0600 before
+ * writing. Anything else throws, so the caller writes nothing.
+ */
+function appendPrivate(logPath: string, line: string): void {
+  const { O_WRONLY, O_APPEND, O_CREAT, O_NOFOLLOW } = fs.constants;
+  const fd = fs.openSync(logPath, O_WRONLY | O_APPEND | O_CREAT | (O_NOFOLLOW ?? 0), 0o600);
+  try {
+    const st = fs.fstatSync(fd);
+    if (!st.isFile() || st.nlink !== 1) throw new Error('inject miss log is not a plain file');
+    if (process.platform !== 'win32' && (st.mode & 0o077) !== 0) fs.fchmodSync(fd, 0o600);
+    fs.writeSync(fd, line + '\n');
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 /**
@@ -72,7 +90,9 @@ function appendRotating(logPath: string, line: string, mode?: number): void {
  */
 export function appendInjectLog(entry: Omit<InjectLogEntry, 'ts'>): void {
   try {
-    appendRotating(getInjectLogPath(), JSON.stringify({ ts: new Date().toISOString(), ...entry }));
+    const logPath = getInjectLogPath();
+    rotateIfLarge(logPath);
+    fs.appendFileSync(logPath, JSON.stringify({ ts: new Date().toISOString(), ...entry }) + '\n');
   } catch {
     // Best-effort only: observability must not break injection.
   }
@@ -157,7 +177,9 @@ export function appendInjectMiss(
       prompt_len: prompt.length,
       ...screenMissQuery(prompt),
     };
-    appendRotating(getInjectMissLogPath(), JSON.stringify(entry), 0o600);
+    const logPath = getInjectMissLogPath();
+    rotateIfLarge(logPath);
+    appendPrivate(logPath, JSON.stringify(entry));
   } catch {
     // Best-effort only: the capture must not break injection.
   }

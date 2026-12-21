@@ -108,6 +108,37 @@ describe('inject miss capture', () => {
       expect(fs.existsSync(getInjectLogPath())).toBe(false);
     });
 
+    it('narrows a pre-existing 0644 log to 0600 before writing', async () => {
+      const { appendInjectMiss, getInjectMissLogPath } = await import('../src/inject-log.js');
+      const p = getInjectMissLogPath();
+      fs.writeFileSync(p, '', { mode: 0o644 });
+      fs.chmodSync(p, 0o644);
+      appendInjectMiss('a prompt that is long enough', { candidates: 0, top_margin: null });
+      expect(fs.statSync(p).mode & 0o777).toBe(0o600);
+      expect(readJsonl(p)).toHaveLength(1);
+    });
+
+    it('refuses a symlinked log and leaves the link target untouched', async () => {
+      const { appendInjectMiss, getInjectMissLogPath } = await import('../src/inject-log.js');
+      const p = getInjectMissLogPath();
+      const target = path.join(tmpDir, 'elsewhere.txt');
+      fs.writeFileSync(target, 'original\n', { mode: 0o644 });
+      fs.symlinkSync(target, p);
+      expect(() => appendInjectMiss('a prompt that is long enough', { candidates: 0, top_margin: null })).not.toThrow();
+      expect(fs.readFileSync(target, 'utf8')).toBe('original\n');
+      expect(fs.statSync(target).mode & 0o777).toBe(0o644);
+    });
+
+    it('refuses a hard-linked log', async () => {
+      const { appendInjectMiss, getInjectMissLogPath } = await import('../src/inject-log.js');
+      const p = getInjectMissLogPath();
+      const other = path.join(tmpDir, 'other-name.txt');
+      fs.writeFileSync(other, 'original\n', { mode: 0o600 });
+      fs.linkSync(other, p);
+      appendInjectMiss('a prompt that is long enough', { candidates: 0, top_margin: null });
+      expect(fs.readFileSync(other, 'utf8')).toBe('original\n');
+    });
+
     it('MEMORY_BANK_INJECT_MISS_CAPTURE=0 turns the capture off', async () => {
       const { appendInjectMiss, getInjectMissLogPath } = await import('../src/inject-log.js');
       appendInjectMiss('a prompt that is long enough', { candidates: 0, top_margin: null }, { MEMORY_BANK_INJECT_MISS_CAPTURE: '0' });
