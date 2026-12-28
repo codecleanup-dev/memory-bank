@@ -10,6 +10,17 @@
 
 set -euo pipefail
 
+# [fork] Off switch. A caller that starts sessions where personal memory must not
+# enter the prompt (offline replay runs that score a skill on held-out tasks, the
+# nested `claude -p` that writes a handoff summary) exports MEMORY_BANK_INJECT=0.
+# Leave before any work: no node start, no daemon call, no log line. Only the
+# exact value 0 turns injection off, the same convention as
+# MEMORY_BANK_INJECT_MISS_CAPTURE. The Codex wrapper calls inject-context.js
+# directly and is not covered here.
+if [[ "${MEMORY_BANK_INJECT:-}" == "0" ]]; then
+  exit 0
+fi
+
 HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 INJECT_SCRIPT="${HOOK_DIR}/../scripts/inject-context.js"
 
