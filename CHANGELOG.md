@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.12.11] - 2026-12-28
+
+_주입 훅은 Claude 세션이면 어디서든 돈다. 야간 재실행(skillopt-sleep)이 held-out 과제로 스킬을 채점하려고 띄운 세션과,
+handoff 요약을 쓰려고 띄운 `claude -p` 에도 개인 메모리가 프롬프트마다 들어갔다. 7일 창에 남은 임시 폴더 전사 가운데
+재실행 87곳과 handoff 생성 8곳에서 주입 블록을 셌다(주입 452건, 내용은 읽지 않고 수만 셌다). 세션을 띄우는 쪽은 그 세션의
+플러그인을 고르지 못하므로 끄는 길은 훅 안에 둔다. 주간 채점표 결정 요청 W23-D1 을 Lucy 가 승인한 범위다._
+
+### Added
+- **`hooks/inject-context.sh`**: 환경 변수 `MEMORY_BANK_INJECT=0` 이면 주입기를 부르기 전에 끝난다. node 를 띄우지 않고
+  daemon 도 부르지 않으며 로그 줄도 남기지 않는다. 정확히 `0` 일 때만 꺼진다(`MEMORY_BANK_INJECT_MISS_CAPTURE` 와 같은
+  관례). 변수가 없으면 지금까지와 같다. Codex 래퍼는 `scripts/inject-context.js` 를 직접 부르므로 이 스위치 밖이다.
+
+### Tests
+- **`test/inject-off-switch.test.ts`**(3건): 실제 훅을 임시 플러그인 루트에 복사하고 주입기 자리에 스텁을 둔다. 변수가
+  없으면 스텁에 닿고, `0` 이면 닿지 않으며 출력과 로그 폴더가 없다. `1`·빈 값·`off`·`false`·`no`·`00`·공백이 붙은 `0` 은
+  끄지 않는다.
+
 ## [1.12.10] - 2026-12-21
 
 _주입 로그 `inject-context.jsonl` 은 no-match 를 세기만 하고 어떤 질의가 빗나갔는지는 남기지 않았다. 11월 AKM 평가는
