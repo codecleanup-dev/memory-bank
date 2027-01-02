@@ -2,9 +2,11 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
+import { spawnSync } from 'child_process';
+import { fileURLToPath } from 'url';
 import Database from 'better-sqlite3';
 // @ts-ignore floor-guard-ok: plain ESM lane script without type declarations on purpose (it runs under the plugin's pinned node, not tsc)
-import { computeDurability, summarizeRun, parseArgs, readEnvFile, renderReport, laneStatus } from '../scripts/resolve-weekly.mjs';
+import { computeDurability, summarizeRun, parseArgs, readEnvFile, renderReport, laneStatus, judgeFailureReason } from '../scripts/resolve-weekly.mjs';
 
 function schema(db: Database.Database): void {
   db.exec(`
@@ -159,5 +161,111 @@ describe('resolve-weekly run summary and arguments', () => {
     expect(md).toContain('relation `abc`');
     expect(md).toContain('실행 실패: error (rc 1)');
     expect(md).toContain('유지 38 / 되살아남 226 (유지율 14.4%)');
+  });
+
+  // 2026-10-24..2026-12-26: ten weekly runs recorded only "judge did not answer" while every vote was failing with
+  // "Invalid API key · Please run /login". The CLI prints that on stderr and exits 0, and the lane dropped stderr.
+  it('keeps the reason the judge did not answer from the CLI stderr', () => {
+    const authLine = 'resolve: judge vote failed: Agent SDK result error: success | Invalid API key · Please run /login';
+    const stderr = [
+      'callHaiku: attempt 1/3 failed (LLM call timeout after 180000 ms (aborted)) — retrying',
+      'resolve: judge vote failed: LLM call timeout after 180000 ms (aborted)',
+      authLine, authLine,
+      'resolve: batch 1: judge unavailable (3/3 vote(s) failed, quorum 2), left for a later run',
+    ].join('\n');
+    expect(judgeFailureReason(stderr)).toBe('Agent SDK result error: success | Invalid API key · Please run /login');
+    const u = summarizeRun('contradicts', { status: 'ok', rc: 0, stderr, summary: { examined: 100, judged: 0, unavailableBatches: 13, judgeFailures: 39, planned: {}, applied: {}, pairs: [] } });
+    expect(u.status).toBe('judge-unavailable');
+    expect(errorOf(u)).toBe('judge did not answer: unavailable batches 13, judged 0/100; reason: Agent SDK result error: success | Invalid API key · Please run /login');
+    const md = renderReport({ time: 't', mode: 'apply', opts: { limit: 100, votes: 3, model: null, types: ['contradicts'] }, rt: { root: '/x', node: '/n' },
+      runs: [u], durability: { available: false, note: 'n/a' }, replans: null });
+    expect(md).toContain('reason: Agent SDK result error: success | Invalid API key');
+  });
+
+  it('reports no reason when stderr has none, and keeps a hostile reason to one bounded line', () => {
+    expect(judgeFailureReason(undefined)).toBeNull();
+    expect(judgeFailureReason('')).toBeNull();
+    expect(judgeFailureReason('resolve: batch 1: judge unavailable (3/3 vote(s) failed, quorum 2), left for a later run')).toBeNull();
+    const quiet = summarizeRun('contradicts', { status: 'ok', rc: 0, summary: { examined: 10, judged: 0, unavailableBatches: 2, planned: {}, applied: {}, pairs: [] } });
+    expect(errorOf(quiet)).toBe('judge did not answer: unavailable batches 2, judged 0/10');
+    const esc = String.fromCharCode(27);
+    const bell = String.fromCharCode(7);
+    const hostile = judgeFailureReason(`resolve: judge vote failed: first${esc}[31m part${bell}\tsecond   part ${'x'.repeat(400)}`);
+    expect(hostile).not.toBeNull();
+    expect(hostile!.length).toBeLessThanOrEqual(200);
+    expect(hostile!.startsWith('first [31m part second part x')).toBe(true);
+    expect(hostile!.includes(esc) || hostile!.includes(bell) || hostile!.includes('\t')).toBe(false);
+    // An ok run never carries a reason, whatever stderr said along the way (a retried vote that then succeeded).
+    const fine = summarizeRun('contradicts', { status: 'ok', rc: 0, stderr: 'resolve: judge vote failed: transient', summary: { examined: 10, judged: 10, unavailableBatches: 0, planned: { keep: 10 }, applied: {}, pairs: [] } });
+    expect(fine.status).toBe('ok');
+    expect(errorOf(fine)).toBeUndefined();
+  });
+});
+
+/** The lane script is plain JS, so the run summary's optional `error` is not in its inferred type. */
+function errorOf(run: unknown): string | undefined {
+  return (run as { error?: string }).error;
+}
+
+// The wrapper is what launchd runs. On a machine that routes Claude Code through the team-ai proxy the judge only
+// authenticates when the proxy address and token reach the node child; keystone's headless-claude-env.sh hands them
+// over when it is sourced. These tests use a fake HOME, a stub node and a stub helper — no real credentials, no model call.
+// POSIX-only: the stubs are shell scripts.
+describe.skipIf(process.platform === 'win32')('scripts/resolve-weekly.sh hands the headless login to the judge', () => {
+  const WRAPPER = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'resolve-weekly.sh');
+  let home: string;
+  let stubNode: string;
+
+  function runWrapper(): { status: number | null; lane: string } {
+    const res = spawnSync('bash', [WRAPPER], {
+      env: { PATH: process.env.PATH, HOME: home, MEMORY_BANK_RESOLVE_NODE: stubNode },
+      timeout: 15000,
+      encoding: 'utf8',
+    });
+    expect(res.error).toBeUndefined();
+    const lanePath = path.join(home, '.claude', 'logs', 'memory-bank-resolve', 'lane.log');
+    return { status: res.status, lane: fs.existsSync(lanePath) ? fs.readFileSync(lanePath, 'utf8') : '' };
+  }
+
+  beforeEach(() => {
+    home = fs.mkdtempSync(path.join(os.tmpdir(), 'resolve-wrapper-'));
+    stubNode = path.join(home, 'stub-node.sh');
+    // Stands in for node: reports whether the variable the helper exported reached the child process.
+    fs.writeFileSync(stubNode, '#!/bin/sh\necho "child saw: ${RESOLVE_WRAPPER_TEST_MARKER:-nothing}"\nexit 0\n');
+    fs.chmodSync(stubNode, 0o755);
+  });
+
+  afterEach(() => {
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+
+  it('sources the helper so what it exports reaches the child, and logs its status line', () => {
+    const helperDir = path.join(home, '.claude', 'scripts');
+    fs.mkdirSync(helperDir, { recursive: true });
+    fs.writeFileSync(path.join(helperDir, 'headless-claude-env.sh'),
+      'export RESOLVE_WRAPPER_TEST_MARKER=from-helper\nKEYSTONE_HEADLESS_CLAUDE_ENV_STATUS="exported (stub helper)"\n');
+    const { status, lane } = runWrapper();
+    expect(status).toBe(0);
+    expect(lane).toContain('child saw: from-helper');
+    expect(lane).toContain('resolve-weekly: headless-claude-env: exported (stub helper)');
+    expect(lane).toMatch(/resolve-weekly: end rc=0/);
+  });
+
+  it('runs unchanged on a machine without the helper', () => {
+    const { status, lane } = runWrapper();
+    expect(status).toBe(0);
+    expect(lane).toContain('child saw: nothing');
+    expect(lane).toContain('resolve-weekly: headless-claude-env: helper not found');
+    expect(lane).toMatch(/resolve-weekly: end rc=0/);
+  });
+
+  it('keeps going when the helper itself fails', () => {
+    const helperDir = path.join(home, '.claude', 'scripts');
+    fs.mkdirSync(helperDir, { recursive: true });
+    fs.writeFileSync(path.join(helperDir, 'headless-claude-env.sh'), 'KEYSTONE_HEADLESS_CLAUDE_ENV_STATUS="skipped: stub failure"\nreturn 7\n');
+    const { status, lane } = runWrapper();
+    expect(status).toBe(0);
+    expect(lane).toContain('child saw: nothing');
+    expect(lane).toContain('resolve-weekly: headless-claude-env: skipped: stub failure');
   });
 });

@@ -202,6 +202,29 @@ export function openDurability(dbPath, root) {
 
 /* ------------------------------------------------------------------ runs */
 
+/**
+ * Why the judge did not answer. The CLI says it only on stderr, one line per failed vote
+ * ("resolve: judge vote failed: <message>"), and exits 0 — so the lane used to record just "judge did not answer".
+ * That hid an authentication failure for ten weekly runs (2026-10-24..2026-12-26: every vote was
+ * "Invalid API key · Please run /login"). Keep the most frequent message: one line, bounded, control characters
+ * removed. It is data for the record and the report, never something to act on.
+ * @param {unknown} stderr
+ * @returns {string|null}
+ */
+export function judgeFailureReason(stderr) {
+  if (typeof stderr !== 'string' || stderr === '') return null;
+  const counts = new Map();
+  for (const line of stderr.split('\n')) {
+    const m = /judge vote failed: (.+)$/.exec(line);
+    if (!m) continue;
+    const message = m[1].replace(/\p{Cc}+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+    if (message) counts.set(message, (counts.get(message) || 0) + 1);
+  }
+  let best = null;
+  for (const [message, n] of counts) if (!best || n > best.n) best = { message, n };
+  return best ? best.message : null;
+}
+
 /** Reduce a CLI --json summary to what the report and the weekly review need. */
 export function summarizeRun(type, result) {
   const base = { type, status: 'ok', examined: 0, judged: 0, actionable: 0, planned: {}, applied: {}, spoiled: 0, unavailable: 0, previously_judged: 0, judge_failures: 0, pairs: [] };
@@ -231,6 +254,8 @@ export function summarizeRun(type, result) {
   if (type !== 'replan' && (out.unavailable > 0 || (out.examined > 0 && out.judged === 0))) {
     out.status = 'judge-unavailable';
     out.error = `judge did not answer: unavailable batches ${out.unavailable}, judged ${out.judged}/${out.examined}`;
+    const reason = judgeFailureReason(result.stderr);
+    if (reason) out.error += `; reason: ${reason}`;
   }
   return out;
 }
