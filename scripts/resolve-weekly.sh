@@ -32,7 +32,22 @@ if ! mkdir "$LOCK" 2>/dev/null; then
 fi
 trap 'rmdir "$LOCK" 2>/dev/null' EXIT INT TERM
 
+# 판정기 인증 (2027-01-02). 판정 위원회는 Agent SDK 로 로컬 구독을 쓴다. Claude Code 를 team-ai 프록시로 보내는
+# 머신에서는 프록시 토큰을 `teamai run claude` 만 주입하므로, launchd 가 부른 판정 호출은 매번
+# "Invalid API key · Please run /login" 으로 끝난다. 2026-10-24 첫 런부터 10주 연속 judged 0/100×2축의 원인이
+# 이것이었다 (같은 환경으로 1쌍을 재현해 확인). keystone 이 배포하는 headless-claude-env.sh 가 있으면 source 해서
+# 대화형 세션과 같은 프록시 주소·토큰을 자식 프로세스에 넘긴다. 그 스크립트는 토큰을 출력하지 않고, 프록시 주소가
+# 확정될 때만 토큰을 export 하며, 어떤 경우에도 호출자를 실패시키지 않는다. 파일이 없는 머신(프록시 없음)에서는
+# 아무 일도 하지 않는다. 상태 한 줄만 로그에 남긴다.
+HEADLESS_ENV="$HOME/.claude/scripts/headless-claude-env.sh"
+KEYSTONE_HEADLESS_CLAUDE_ENV_STATUS=""
+if [ -r "$HEADLESS_ENV" ]; then
+  # shellcheck disable=SC1090
+  . "$HEADLESS_ENV" || true
+fi
+
 printf '%s resolve-weekly: start (apply=%s)\n' "$(date -u +%FT%TZ)" "${MEMORY_BANK_RESOLVE_APPLY:-0}" >> "$LOG_DIR/lane.log"
+printf '%s resolve-weekly: headless-claude-env: %s\n' "$(date -u +%FT%TZ)" "${KEYSTONE_HEADLESS_CLAUDE_ENV_STATUS:-helper not found}" >> "$LOG_DIR/lane.log"
 "$NODE_BIN" "$SELF_DIR/resolve-weekly.mjs" "$@" >> "$LOG_DIR/lane.log" 2>&1
 rc=$?
 printf '%s resolve-weekly: end rc=%s\n' "$(date -u +%FT%TZ)" "$rc" >> "$LOG_DIR/lane.log"
